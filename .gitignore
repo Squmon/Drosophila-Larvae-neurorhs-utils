@@ -216,3 +216,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+
+#project
+temp*
+.vscode
+client_secrets.json
+data
+*.jconn
+*.gml
