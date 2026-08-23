@@ -101,19 +101,31 @@ class LarvaeSolver(diffrax.AbstractSolver):
 import os
 from pathlib import Path
 
+def kw_args_to_str(kwargs):
+    f = flatten_dict(kwargs, '.')
+    s = ''
+    for k, v in f.items():
+        s += k + '=' + str(v) + '; '
+    return s
+
 class Experiment:
-    def __init__(self, ctx, path_to_save):
+    def __init__(self, ctx, path_to_save, kwargs):
         self.root_ctx = ctx
         self.path_to_save = path_to_save
         self.mapping = self.root_ctx['root']['mapping']
         self.exp_name = self.__class__.__name__
+        self.kwargs = kwargs
 
-    def get_path_to_save_results(self, args):
-        path = Path(os.path.join(self.path_to_save, self.exp_name, str(args)))
+    @cached_property
+    def args(self):
+        return kw_args_to_str(self.kwargs)
+
+    def get_path_to_save_results(self):
+        path = Path(os.path.join(self.path_to_save, self.exp_name, self.args))
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def run(self):
+    def run(self, initials = None):
         return True
 
     def get_stimula(self):

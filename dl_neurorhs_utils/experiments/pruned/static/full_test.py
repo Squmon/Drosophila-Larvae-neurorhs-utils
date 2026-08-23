@@ -109,25 +109,28 @@ class LarvaeAllAmpa2StateSimulation(kineticSynSimulationObject):
 
 
 class NoStimula(Experiment):
-    def __init__(self, ctx, path_to_save):
-        super().__init__(ctx, os.path.join(path_to_save, __name__))
+    def __init__(self, ctx, path_to_save, start_time, end_time, default_radius = 10.0, **kwargs):
+        super().__init__(ctx, os.path.join(path_to_save, __name__), {
+            'start_time':start_time,
+            'end_time':end_time,
+            'default_radius':10.0
+        } | kwargs)
         stimula = self.get_stimula()
-        self.simObj = LarvaeAllAmpa2StateSimulation(self.root_ctx, 10.0, stimula)
-
-    def result_path(self, args):
-        return os.path.join(self.get_path_to_save_results(args), f'results.jpz')
+        self.simObj = LarvaeAllAmpa2StateSimulation(self.root_ctx, self.kwargs['default_radius'], stimula)
     
-    def run(self, start, end):
-        args = (start, end)
+    def result_path(self):
+        return os.path.join(self.get_path_to_save_results(), f'results.jpz')
+    
+    def run(self, initials = None):
         sim = self.simObj.get_diffrax_callable()
-        initials = self.simObj.initials
-        sol = sim(start, end, initials, dt0=0.01, max_steps=200_000, num=100)
-        self.simObj.save_results(sol, self.result_path(args))
+        if initials is None:
+            initials = self.simObj.initials
+        sol = sim(self.kwargs['start_time'], self.kwargs['end_time'], initials, dt0=0.01, max_steps=200_000, num=100)
+        self.simObj.save_results(sol, self.result_path(), experiment_params = self.kwargs, experiment_name = self.exp_name, experiment_module = __name__)
         return True
 
-    def get_results(self, start, end, mapping = True):
-        path = self.result_path(args)
-        args = (start, end)
+    def get_results(self, mapping = True):
+        path = self.result_path()
         if os.path.exists(path):
             if mapping:
                 return self.simObj.load_results_with_mapping(path)
@@ -139,9 +142,12 @@ class NoStimula(Experiment):
     def get_stimula(self):
         return None
 
-class Stimula_10675427_and_11281421_from20to50_70(NoStimula):
+class Stimula_2N(NoStimula):
+    def __init__(self, ctx, path_to_save, start_time, end_time, neurite1_id, neurite2_id, stim_start, stim_end, stim_aplitude):
+        super().__init__(ctx, path_to_save, start_time, end_time, neurite1_id = neurite1_id, neurite2_id = neurite2_id, stim_start = stim_start, stim_end = stim_end, stim_aplitude = stim_aplitude)
+
     def get_stimula(self):
         return get_stim_pipeline_from_original_ids(
             self.mapping, 
-            ((['10675427', '11281421'], get_iclamp(20, 50, 70)),
+            (([self.kwargs['neurite1_id'], self.kwargs['neurite2_id']], get_iclamp(self.kwargs['stim_start'], self.kwargs['stim_end'], self.kwargs['stim_aplitude'])),
             ))
