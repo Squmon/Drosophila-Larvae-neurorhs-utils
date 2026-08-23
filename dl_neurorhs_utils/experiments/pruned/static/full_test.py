@@ -148,6 +148,6 @@ class Stimula_2N(NoStimula):
 
     def get_stimula(self):
         return get_stim_pipeline_from_original_ids(
-            self.mapping, 
+            self.mapping['neurites'], 
             (([self.kwargs['neurite1_id'], self.kwargs['neurite2_id']], get_iclamp(self.kwargs['stim_start'], self.kwargs['stim_end'], self.kwargs['stim_aplitude'])),
             ))
