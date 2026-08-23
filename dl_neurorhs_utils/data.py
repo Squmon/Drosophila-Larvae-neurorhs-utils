@@ -34,19 +34,19 @@ import os
 from neurorhs.io import load_context
 
 __CACHEDIR = '.cache'
-def get_by_link(output_name, url, read_foo):
+def get_by_id(output_name, id, read_foo):
     global __CACHEDIR
     if not os.path.exists(__CACHEDIR):
         os.makedirs(__CACHEDIR)
     if os.path.exists(lp:=os.path.join(__CACHEDIR, output_name)):
         return read_foo(lp)
-    gdown.download(url, lp, quiet=False)
-    return get_by_link(output_name, url, read_foo)
+    gdown.download(id = id, output = lp, quiet=False)
+    return get_by_id(output_name, id, read_foo)
 
 def get_3kpoints():
-    url = 'https://drive.google.com/file/d/1qkBTclEzh_bkzT2s9isgiYg2D_YMtl0i/view?usp=drive_link'
-    return get_by_link("3k_points.jconn", url, load_context)
+    id = '1qkBTclEzh_bkzT2s9isgiYg2D_YMtl0i'
+    return get_by_id("3k_points.jconn", id, load_context)
 
 def get_3k_full():
-    url = 'https://drive.google.com/file/d/1sjzNsCFqpm83eQ93eZzpqiOg189z4RBj/view?usp=drive_link'
-    return get_by_link("3k_full.jconn", url, load_context)
+    id = '1sjzNsCFqpm83eQ93eZzpqiOg189z4RBj'
+    return get_by_id("3k_full.jconn", id, load_context)
