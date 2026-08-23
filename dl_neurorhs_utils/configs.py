@@ -105,7 +105,7 @@ class Experiment:
     def __init__(self, ctx, path_to_save):
         self.root_ctx = ctx
         self.path_to_save = path_to_save
-        self.mapping = self.root_ctx['root_ctx']
+        self.mapping = self.root_ctx['root']['mapping']
         self.exp_name = self.__class__.__name__
 
     def get_path_to_save_results(self, args):
