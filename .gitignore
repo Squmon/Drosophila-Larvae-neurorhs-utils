@@ -225,3 +225,5 @@ client_secrets.json
 data
 *.jconn
 *.gml
+
+*.venv

@@ -1,4 +1,3 @@
 matplotlib
 plotly
-git+https://github.com/Squmon/neurorhs.git
 gdown
