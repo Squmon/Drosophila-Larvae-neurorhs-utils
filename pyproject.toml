@@ -14,8 +14,11 @@ build-backend = "setuptools.build_meta"
 exclude-package-data = { "*" = ["./data/**", "./examples/**", "./tests/**", "./colab_notebooks/**"]}
 
 [tool.setuptools.dynamic]
-optional-dependencies = {dev = {file = ["dev-requirements.txt"]}} # add packages for development in the dev-requirements.txt file
+optional-dependencies = {dev = {file = ["dev-requirements.txt"]}}
 dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["dl_neurorhs_utils*"]
 
 [project.scripts]
 # TODO: add your CLI entry points here
