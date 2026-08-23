@@ -44,9 +44,9 @@ def get_by_link(output_name, url, read_foo):
     return get_by_link(output_name, url, read_foo)
 
 def get_3kpoints():
-    url = 'https://drive.google.com/file/d/1y7XUWBYyIFUyNqgpaqJTPsthhYtRwta4/view?usp=drive_link'
+    url = 'https://drive.google.com/file/d/1qkBTclEzh_bkzT2s9isgiYg2D_YMtl0i/view?usp=drive_link'
     return get_by_link("3k_points.jconn", url, load_context)
 
 def get_3k_full():
-    url = 'https://drive.google.com/file/d/1oKgFFZ-P7YjznMeJuIBe_luon72UD7Lz/view?usp=drive_link'
+    url = 'https://drive.google.com/file/d/1sjzNsCFqpm83eQ93eZzpqiOg189z4RBj/view?usp=drive_link'
     return get_by_link("3k_full.jconn", url, load_context)

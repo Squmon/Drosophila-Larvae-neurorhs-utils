@@ -1,189 +1,120 @@
-from neurorhs.configs.default import *
-from neurorhs.preprocessing.graph_to_arrays import process_graph_to_core_arrays, load_context
-import networkx as nx
-import matplotlib.pyplot as plt
-from neurorhs.utils import apply_mappers, Mapper
+from diffrax._step_size_controller import ConstantStepSize as ConstantStepSize
+from neurorhs.configs.kineticSyns import *
+from neurorhs.configs.kineticSyns import KineticSynSolver
+
+nexp = 'neurite_explicit'
+nimp = 'neurite_implicit'
+sexp = 'synaptic_explitic'
+simp = 'synaptic_implicit'
+
+static = 'static'
 
 
-from neurorhs.neurosci import *
-import diffrax
+class LarvaeSolver(diffrax.AbstractSolver):
+    interpolation_cls = diffrax.LocalLinearInterpolation
 
+    term_structure = diffrax.MultiTerm[
+        Tuple[
+            diffrax.AbstractTerm,
+            diffrax.AbstractTerm,
+            diffrax.AbstractTerm,
+            diffrax.AbstractTerm,
+        ]
+    ]
 
-class AbstractHHSimulation(FooConfig):
-    def __init__(self, root_ctx, default_r=10.0, stimulus=None):
-        ctx = root_ctx['root']
-        self.stimulus = stimulus
+    neurites: diffrax.AbstractSolver
+    synapce: diffrax.AbstractSolver
 
-        num_H = ctx['num_nodes']['H']
-        num_S = ctx['num_nodes']['S']
+    def __init__(self, rtol: float = 1e-3, atol: float = 1e-6):
+        # Explicitly set numeric tolerances on the root finder for implicit sub-solvers
+        rf = diffrax.VeryChord(rtol=rtol, atol=atol)
+        linear_solver = lx.GMRES(rtol=1e-5, atol=1e-5)
 
-        x = root_ctx['additional_data']['x']
-        y = root_ctx['additional_data']['y']
-        z = root_ctx['additional_data']['z']
-        r = root_ctx['additional_data']['r']
-        r = jnp.nan_to_num(r, nan=default_r)
+        root_finder = optx.Newton(
+            rtol=1e-5,
+            atol=1e-5,
+            linear_solver=linear_solver
+        )
+        self.neurites = diffrax.KenCarp4(root_finder=root_finder)
+        self.synapce = diffrax.KenCarp4(root_finder=root_finder)
 
-        default_arguments = {
-            'V': jnp.ones((num_H,), dtype=jnp.float32) * -65.0,
-            'morphology': {
-                'C': jnp.ones((num_H,), dtype=jnp.float32),
-                'position': {
-                    'x': x,
-                    'y': y,
-                    'z': z
-                },
+    def func(self, terms: diffrax.MultiTerm, t0, y0, args):
+        vf0 = terms.terms[0].vf(t0, y0, args)
+        vf1 = terms.terms[1].vf(t0, y0, args)
+        vf2 = terms.terms[2].vf(t0, y0, args)
+        vf3 = terms.terms[3].vf(t0, y0, args)
+        return jax.tree_util.tree_map(
+            lambda a, b, c, d: a + b + c + d, vf0, vf1, vf2, vf3
+        )
 
-                'r': r,
-                'ro': 1.0,
-                'Na': {
-                    'm': jnp.ones((num_H,), dtype=jnp.float32) * 0.0220,
-                    'h': jnp.ones((num_H,), dtype=jnp.float32) * 0.9840,
-                    'gNa': jnp.ones((num_H,), dtype=jnp.float32) * 120.0,
-                    'eNa': jnp.ones((num_H,), dtype=jnp.float32) * 50.0,
-                },
-                'K': {
-                    'n': jnp.ones((num_H,), dtype=jnp.float32) * 0.0773,
-                    'gK': jnp.ones((num_H,), dtype=jnp.float32) * 36.0,
-                    'eK': jnp.ones((num_H,), dtype=jnp.float32) * -77.0,
-                },
-                'leak': {
-                    'gLeak': jnp.ones((num_H,), dtype=jnp.float32) * 0.3,
-                    'eLeak': jnp.ones((num_H,), dtype=jnp.float32) * -54.4,
-                }
-            }
-        }
+    def order(self, terms):
+        return 2
 
+    def init(self, terms: diffrax.MultiTerm, t0, t1, y0, args):
+        term_n = diffrax.MultiTerm(terms.terms[0], terms.terms[1])
+        term_s = diffrax.MultiTerm(terms.terms[2], terms.terms[3])
 
-        is_dynamic = jax.tree_util.tree_map(
-            lambda x: True, default_arguments)
+        state_n = self.neurites.init(term_n, t0, t1, y0, args)
+        state_s = self.synapce.init(term_s, t0, t1, y0, args)
+        return (state_n, state_s)
 
-        groups = jax.tree_util.tree_map(lambda x: 'H', default_arguments)
-        super().__init__(ctx, default_arguments, is_dynamic, groups)
+    def step(self, terms: diffrax.MultiTerm, t0, t1, y0, args, solver_state, made_jump):
+        state_n, state_s = solver_state
+        dt = t1 - t0
+        t_mid = t0 + dt / 2.0
 
-    def construct_f_implicit(self):
-        cable_m = self.ctx['edges_H_to_H']
-        cabble_pipe = get_cabble_pipeline(cable_m)
+        term_n = diffrax.MultiTerm(terms.terms[0], terms.terms[1])
+        term_s = diffrax.MultiTerm(terms.terms[2], terms.terms[3])
 
-        def f_implicit(s, ds_dt, t):
-            ds_dt = cabble_pipe(s, ds_dt, t)
-            return ds_dt
-        return f_implicit
+        # 1. Capture y_error_n (2nd return element)
+        y1, y_error_n, _, new_state_n, _ = self.neurites.step(
+            term_n, t0, t_mid, y0, args, state_n, made_jump
+        )
 
-    def construct_f_explicit(self):
-        na_pipe = get_Na_channel_pipeline()
-        k_pipe = get_K_channel_pipeline()
-        leak_pipe = get_leak_channel_pipeline()
+        # 2. Capture y_error_s (2nd return element)
+        y2, y_error_s, _, new_state_s, _ = self.synapce.step(
+            term_s, t0, t1, y1, args, state_s, made_jump
+        )
 
-        def f_explicit(s, ds_dt, t):
-            ds_dt = na_pipe(s, ds_dt, t)
-            ds_dt = k_pipe(s, ds_dt, t)
-            ds_dt = leak_pipe(s, ds_dt, t)
-            if self.stimulus is not None:
-                ds_dt = self.stimulus(s, ds_dt, t)
-            return ds_dt
-        return f_explicit
+        # 3. Sum sub-solver error estimates across the state PyTree
 
+        if y_error_n is not None and y_error_s is not None:
+            # Use elementwise max to prevent artificial error doubling
+            y_error = jax.tree_util.tree_map(
+                lambda e1, e2: jnp.maximum(jnp.abs(e1), jnp.abs(e2)),
+                y_error_n,
+                y_error_s
+            )
+        elif y_error_n is not None:
+            y_error = y_error_n
+        elif y_error_s is not None:
+            y_error = y_error_s
+        else:
+            y_error = None
 
-class DDSsynFoo(AbstractHHSimulation):
-    def __init__(self, root_ctx, default_r=10, N_ddp=5, stimulus=None):
-        super().__init__(root_ctx, default_r, stimulus)
-        ctx = root_ctx['root']
-        self.stimulus = stimulus
+        new_solver_state = (new_state_n, new_state_s)
+        dense_info = dict(y0=y0, y1=y2)
 
-        num_H = ctx['num_nodes']['H']
-        num_S = ctx['num_nodes']['S']
-        conn_state = {'dummy_delay': {
-            'z': jnp.ones((num_S, N_ddp), dtype=jnp.float32),
-            'tau_d': jnp.ones((num_S, ), dtype=jnp.float32),
-            'tau_r': jnp.ones((num_S, ), dtype=jnp.float32)*0.1,
-            'weight': jnp.ones((num_S, ), dtype=jnp.float32)*70.0,
-            'slope': jnp.ones((num_S, ), dtype=jnp.float32),
-            'bias': jnp.ones((num_S, ), dtype=jnp.float32)*0,
-        }}
-        self.default_arguments['connectors'] = conn_state
-        self.is_dynamic['connectors'] = jax.tree_util.tree_map(lambda x: True, conn_state)
-        self.groups['connectors'] = jax.tree_util.tree_map(lambda x: 'S', conn_state)
+        # Return y_error as 2nd element
+        return y2, y_error, dense_info, new_solver_state, diffrax.RESULTS.successful
 
-    def construct_f_explicit(self):
-        pre_syn = self.ctx['edges_H_to_S']
-        post_syn = self.ctx['edges_S_to_H']
-        sp = super().construct_f_explicit()
-        syn_pipe = get_dummy_delay_synapse_pipeline(pre_syn, post_syn)
+import os
+from pathlib import Path
 
-        def f_explicit_generated(s, ds_dt, t):
-            ds_dt = sp(s, ds_dt, t)
-            ds_dt = syn_pipe(s, ds_dt, t)
-            return ds_dt
+class Experiment:
+    def __init__(self, ctx, path_to_save):
+        self.root_ctx = ctx
+        self.path_to_save = path_to_save
+        self.mapping = self.root_ctx['root_ctx']
+        self.exp_name = self.__class__.__name__
 
-        return f_explicit_generated
+    def get_path_to_save_results(self, args):
+        path = Path(os.path.join(self.path_to_save, self.exp_name, str(args)))
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
+    def run(self):
+        return True
 
-class StubSynFoo(AbstractHHSimulation):
-    def __init__(self, root_ctx, default_r=10, stimulus=None):
-        super().__init__(root_ctx, default_r, stimulus)
-        ctx = root_ctx['root']
-        self.stimulus = stimulus
-
-        num_H = ctx['num_nodes']['H']
-        num_S = ctx['num_nodes']['S']
-        conn_state = {
-                'stub': {
-                    'V': jnp.zeros((num_S,), dtype=jnp.float32),
-                    'weight': jnp.ones((num_S,), dtype=jnp.float32) * 0.5,
-                }
-            }   
-        self.default_arguments['connectors'] = conn_state   
-        self.is_dynamic['connectors'] = jax.tree_util.tree_map(lambda x: True, conn_s   tate)
-        self.groups['connectors'] = jax.tree_util.tree_map(lambda x: 'S', conn_state)   
-
-    def construct_f_explicit(self):
-        pre_syn = self.ctx['edges_H_to_S']
-        post_syn = self.ctx['edges_S_to_H']
-        sp = super().construct_f_explicit()
-        syn_pipe = get_stub_synapse_pipeline(pre_syn, post_syn)
-
-        def f_explicit_generated(s, ds_dt, t):
-            ds_dt = sp(s, ds_dt, t)
-            ds_dt = syn_pipe(s, ds_dt, t)
-            return ds_dt
-
-        return f_explicit_generated
-
-
-class DDSsynFoo_static_params(DDSsynFoo):
-    def __init__(self, root_ctx, default_r=10, N_ddp=5, stimulus=None):
-        super().__init__(root_ctx, default_r, N_ddp, stimulus)
-        self.is_dynamic['morphology']['position']['x'] = False
-        self.is_dynamic['morphology']['position']['y'] = False
-        self.is_dynamic['morphology']['position']['z'] = False
-        self.is_dynamic['morphology']['r'] = False
-        self.is_dynamic['morphology']['C'] = False
-        self.is_dynamic['morphology']['Na']['gNa'] = False
-        self.is_dynamic['morphology']['Na']['eNa'] = False
-        self.is_dynamic['morphology']['K']['gK'] = False
-        self.is_dynamic['morphology']['K']['eK'] = False
-        self.is_dynamic['morphology']['leak']['gLeak'] = False
-        self.is_dynamic['morphology']['leak']['eLeak'] = False
-
-        self.is_dynamic['connectors']['dummy_delay']['tau_d'] = False
-        self.is_dynamic['connectors']['dummy_delay']['tau_r'] = False
-        self.is_dynamic['connectors']['dummy_delay']['weight'] = False
-        self.is_dynamic['connectors']['dummy_delay']['slope'] = False
-        self.is_dynamic['connectors']['dummy_delay']['bias'] = False
-
-class StubSynFoo_static_params(StubSynFoo):
-    def __init__(self, root_ctx, default_r=10, stimulus=None):
-        super().__init__(root_ctx, default_r, stimulus)
-        self.is_dynamic['morphology']['position']['x'] = False
-        self.is_dynamic['morphology']['position']['y'] = False
-        self.is_dynamic['morphology']['position']['z'] = False
-        self.is_dynamic['morphology']['r'] = False
-        self.is_dynamic['morphology']['C'] = False
-        self.is_dynamic['morphology']['Na']['gNa'] = False
-        self.is_dynamic['morphology']['Na']['eNa'] = False
-        self.is_dynamic['morphology']['K']['gK'] = False
-        self.is_dynamic['morphology']['K']['eK'] = False
-        self.is_dynamic['morphology']['leak']['gLeak'] = False
-        self.is_dynamic['morphology']['leak']['eLeak'] = False
-
-        self.is_dynamic['connectors']['stub']['weight'] = False
+    def get_stimula(self):
+        return None
